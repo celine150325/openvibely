@@ -955,6 +955,16 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		if err := memorySvc.EnsureGlobalAgents(context.Background()); err != nil {
 			applog.Infof("[memory] ensure global system agents: %v", err)
 		}
+		// The default project is seeded with an empty repo_path in migrations.
+		// Point it at the OpenVibely repository so scheduled system tasks
+		// (memory consolidation, skill library maintenance) have a local
+		// repo_path to operate on.
+		if defaultProject, gErr := projectRepo.GetByID(context.Background(), "default"); gErr == nil && defaultProject != nil && strings.TrimSpace(defaultProject.RepoPath) == "" {
+			defaultProject.RepoPath = "/workspaces/openvibely"
+			if uErr := projectRepo.Update(context.Background(), defaultProject); uErr != nil {
+				applog.Infof("[memory] set default project repo_path: %v", uErr)
+			}
+		}
 		// Seed per-project memory state for any existing projects. The visible
 		// scheduled task is reconciled even for the default project before it has a
 		// local repo_path; repo-local memory files remain strict and are prepared only

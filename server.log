@@ -1,0 +1,33 @@
+2026/11/30 14:27:19 [storage] skipped legacy uploads migration from /workspaces/openvibely/uploads because target already exists at /home/codespace/.openvibely/uploads
+2026/11/30 14:27:19 [startup] configuration elapsed=22.436076ms
+2026/11/30 14:27:19 [migration] checking database; startup waits for upgrades
+2026/11/30 14:27:19 goose: no migrations to run. current version: 242
+2026/11/30 14:27:19 [migration] complete elapsed=60.630394ms
+2026/11/30 14:27:19 database initialized
+2026/11/30 14:27:19 [startup] database elapsed=64.879695ms
+2026/11/30 14:27:19 warning: APP_BASE_URL is not set while OAuth models are configured; hosted OAuth callbacks will use localhost. Set APP_BASE_URL to your public host (example: https://dubee.org).
+2026/11/30 14:27:19 [memory] repo-local memory enabled
+2026/11/30 14:27:19 [lifecycle] runner wired with catalog/tools root=/home/codespace/.openvibely
+2026/11/30 14:27:19 telegram bot disabled (no token configured)
+2026/11/30 14:27:19 [startup] services elapsed=275.01062ms
+2026/11/30 14:27:19 [startup] installed plugin servers elapsed=24.439µs
+2026/11/30 14:27:19 [worker] started with 3 max parallel tasks
+2026/11/30 14:27:19 [scheduler] started, checking every 5s
+2026/11/30 14:27:19 starting server on [::]:3001
+2026/11/30 14:27:19 [startup] HTTP listener elapsed=6.956641ms
+2026/11/30 14:27:19 [scheduler] initial check on startup (catching up on any missed schedules)
+⇨ http server started on [::]:3001
+2026/11/30 14:27:19 OpenVibely UI: http://127.0.0.1:3001/chat
+
+
+  Your Terminal type is unknown!
+
+  Enter a terminal type: [vt100] 
+TERMINAL TYPE IS SET TO vt100
+(B)0[1;24r[m[?7h[?1h=[?1h=[H[J[21B[0;7mGetting http://127.0.0.1:3001/tasks/new[m[0;7mLooking up 127.0.0.1:3001[m              [22;26H[0;7mMaking HTTP connection to 127.0.0.1:3001[m[2B[24;1H[?1l>2026/11/30 14:27:20 [oauth-recovery] refreshed selected config provider=gemini model=gemini-3-flash expires=2026-11-30T15:27:19Z
+2026/11/30 14:27:20 [oauth-recovery] refreshed selected config provider=gemini model=gemini-3-flash expires=2026-11-30T15:27:19Z
+2026/11/30 14:27:24 shutting down...
+2026/11/30 14:27:24 [scheduler] context cancelled, exiting run loop
+2026/11/30 14:27:24 [scheduler] stopped
+2026/11/30 14:27:24 [worker] all tasks stopped
+2026/11/30 14:27:24 server stopped: http: Server closed

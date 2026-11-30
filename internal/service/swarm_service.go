@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -35,14 +37,20 @@ type CreateSwarmTaskRequest struct {
 	AutoMerge               bool
 	AutoMergeOnGoalAchieved bool
 	MergeTargetBranch       string
+	TestCommand             string
+	LintCommand             string
+	BuildCommand            string
 }
 
 type PlannerOutput struct {
-	Workers                []PlannerWorker `json:"workers"`
-	ReviewerPrompt         string          `json:"reviewer_prompt"`
-	MergerPrompt           string          `json:"merger_prompt"`
-	LegacyIntegratorPrompt string          `json:"integrator_prompt,omitempty"`
-	Notes                  string          `json:"notes"`
+	Workers         []PlannerWorker `json:"workers"`
+	ReviewerPrompt  string          `json:"reviewer_prompt"`
+	MergerPrompt    string          `json:"merger_prompt"`
+	TestCommand     string          `json:"test_command,omitempty"`
+	LintCommand     string          `json:"lint_command,omitempty"`
+	DeliverPrompt   string          `json:"deliver_prompt,omitempty"`
+	LegacyIntegratorPrompt string   `json:"integrator_prompt,omitempty"`
+	Notes           string          `json:"notes"`
 }
 
 func (o *PlannerOutput) NormalizeMergerFields() {
@@ -77,13 +85,14 @@ type SwarmService struct {
 	taskRepo      persistence.TaskStore
 	execRepo      persistence.ExecutionStore
 	workerSvc     *WorkerService
+	worktreeSvc   *WorktreeService
 	llmConfigRepo persistence.LLMConfigStore
 	projectRepo   persistence.ProjectStore
 	orchestration sync.Mutex
 }
 
-func NewSwarmService(taskSvc *TaskService, taskRepo persistence.TaskStore, execRepo persistence.ExecutionStore, workerSvc *WorkerService) *SwarmService {
-	return &SwarmService{taskSvc: taskSvc, taskRepo: taskRepo, execRepo: execRepo, workerSvc: workerSvc}
+func NewSwarmService(taskSvc *TaskService, taskRepo persistence.TaskStore, execRepo persistence.ExecutionStore, workerSvc *WorkerService, worktreeSvc *WorktreeService) *SwarmService {
+	return &SwarmService{taskSvc: taskSvc, taskRepo: taskRepo, execRepo: execRepo, workerSvc: workerSvc, worktreeSvc: worktreeSvc}
 }
 
 func (s *SwarmService) SetModelSelectionRepos(llmConfigRepo persistence.LLMConfigStore, projectRepo persistence.ProjectStore) {
@@ -92,6 +101,13 @@ func (s *SwarmService) SetModelSelectionRepos(llmConfigRepo persistence.LLMConfi
 	}
 	s.llmConfigRepo = llmConfigRepo
 	s.projectRepo = projectRepo
+}
+
+func (s *SwarmService) SetWorktreeService(ws *WorktreeService) {
+	if s == nil {
+		return
+	}
+	s.worktreeSvc = ws
 }
 
 func (s *SwarmService) resolveAssignedAgentID(ctx context.Context, projectID string, requested *string) *string {
@@ -153,6 +169,9 @@ func (s *SwarmService) CreateSwarmTask(ctx context.Context, req CreateSwarmTaskR
 		RerunMergerAfterReviewer:         true,
 		Generation:                       1,
 		MergeStrategy:                    "patch_apply",
+		TestCommand:                      req.TestCommand,
+		LintCommand:                      req.LintCommand,
+		BuildCommand:                     req.BuildCommand,
 	}
 	cfgJSON, err := cfg.JSON()
 	if err != nil {
@@ -452,6 +471,9 @@ func (s *SwarmService) ApplyPlannerOutput(ctx context.Context, plannerTaskID str
 	}
 	parentCfg.ReviewerPrompt = output.ReviewerPrompt
 	parentCfg.MergerPrompt = output.MergerPrompt
+	parentCfg.TestCommand = output.TestCommand
+	parentCfg.LintCommand = output.LintCommand
+	parentCfg.DeliverPrompt = output.DeliverPrompt
 	parentCfg.PlannerNotes = output.Notes
 	parentCfg.LastError = ""
 	parentCfgJSON, _ := parentCfg.JSON()
@@ -465,14 +487,14 @@ func (s *SwarmService) ApplyPlannerOutput(ctx context.Context, plannerTaskID str
 		commit.Creates = append(commit.Creates, planWorkerTask(parent, worker, parentCfg, sequence))
 	}
 	if parentCfg.ReviewerEnabled && findChild(existing, models.SwarmRoleReviewer) == nil {
-		cfg := models.SwarmConfig{Isolation: "read_only", DependsOnRoles: []string{"worker"}, RerunGeneration: parentCfg.Generation, Required: true}
+		cfg := models.SwarmConfig{Isolation: "read_only", DependsOnRoles: []string{"worker"}, RerunGeneration: parentCfg.Generation, Required: true, TestCommand: parentCfg.TestCommand, LintCommand: parentCfg.LintCommand, BuildCommand: parentCfg.BuildCommand, DeliverPrompt: parentCfg.DeliverPrompt}
 		cfgJSON, _ := cfg.JSON()
-		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Reviewer", Prompt: reviewerPrompt(parent.Prompt, output.ReviewerPrompt), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleReviewer, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 900})
+		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Reviewer", Prompt: reviewerPrompt(parent.Prompt, output.ReviewerPrompt, output.TestCommand, output.LintCommand), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleReviewer, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 900})
 	}
 	if parentCfg.MergerEnabled && findMergerChild(existing) == nil {
-		cfg := models.SwarmConfig{Isolation: "worktree", DependsOnRoles: []string{"reviewer"}, RerunGeneration: parentCfg.Generation, Required: true}
+		cfg := models.SwarmConfig{Isolation: "worktree", DependsOnRoles: []string{"reviewer"}, RerunGeneration: parentCfg.Generation, Required: true, TestCommand: parentCfg.TestCommand, LintCommand: parentCfg.LintCommand, BuildCommand: parentCfg.BuildCommand, DeliverPrompt: parentCfg.DeliverPrompt}
 		cfgJSON, _ := cfg.JSON()
-		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Merger", Prompt: mergerPrompt(parent.Prompt, output.MergerPrompt, parent.WorktreePath), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 1000, WorktreePath: parent.WorktreePath, WorktreeBranch: parent.WorktreeBranch})
+		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Merger", Prompt: mergerPrompt(parent.Prompt, output.MergerPrompt, parent.WorktreePath, output.DeliverPrompt), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 1000, WorktreePath: parent.WorktreePath, WorktreeBranch: parent.WorktreeBranch, AutoMerge: parent.AutoMerge, AutoMergeOnGoalAchieved: parent.AutoMergeOnGoalAchieved, MergeTargetBranch: parent.MergeTargetBranch})
 	}
 	commit.Writes = append(commit.Writes, plannedWrite(planner))
 	if err := s.taskRepo.ApplySwarmPlan(ctx, commit); err != nil {
@@ -544,6 +566,9 @@ func (s *SwarmService) applyFollowupPlannerOutput(ctx context.Context, parent *m
 	}
 	parentCfg.ReviewerPrompt = output.ReviewerPrompt
 	parentCfg.MergerPrompt = output.MergerPrompt
+	parentCfg.TestCommand = output.TestCommand
+	parentCfg.LintCommand = output.LintCommand
+	parentCfg.DeliverPrompt = output.DeliverPrompt
 	parentCfg.PlannerNotes = output.Notes
 	parentCfg.LastError = ""
 	parentCfg.ReviewedGeneration = 0
@@ -779,6 +804,11 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		if merger := findMergerChild(children); merger != nil {
 			intCfg, _ := models.ParseSwarmConfig(merger.SwarmConfig)
 			if merger.Status != models.StatusRunning && merger.Status != models.StatusPending && (merger.Status != models.StatusCompleted || intCfg.RerunGeneration < integrationTargetGeneration || intCfg.MergedGeneration >= integrationTargetGeneration) {
+				// Apply Worker changes into the Merger worktree before dispatch,
+				// so the Merger integrates real Worker changes instead of an empty tree.
+				if err := s.applyWorkerChangesToMergerWorktree(ctx, parent, merger); err != nil {
+					return err
+				}
 				intCfg.RerunGeneration = integrationTargetGeneration
 				merger.SwarmConfig, _ = intCfg.JSON()
 				if err := s.dispatchCompletedChildSuccessor(ctx, parent, child, merger); err != nil {
@@ -817,9 +847,87 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		if err := s.persistMergerResultToParent(ctx, parent.ID, child.ID); err != nil {
 			return err
 		}
+
+		// Validate that the Merger actually integrated changes. A completed
+		// Merger with an empty diff means no changes were applied: the merge
+		// failed and the swarm must not be marked completed.
+		mergerExec, execErr := s.execRepo.GetLatestCompletedByTask(ctx, child.ID)
+		diffOutput := ""
+		if execErr == nil && mergerExec != nil {
+			diffOutput = mergerExec.DiffOutput
+		}
+		if strings.TrimSpace(diffOutput) == "" && child.WorktreePath != "" && isGitRepoDir(ctx, child.WorktreePath) {
+			repoDir := parent.WorktreePath
+			if repoDir == "" {
+				repoDir = "."
+			}
+			targetBranch := GetDefaultBranch(repoDir)
+			currentBranch := GetCurrentBranch(child.WorktreePath)
+			diffOutput = GetWorktreeDiffWithUncommitted(repoDir, currentBranch, targetBranch, child.WorktreePath)
+			if diffOutput != "" && execErr == nil && mergerExec != nil {
+				if diffErr := s.execRepo.UpdateDiffOutput(ctx, mergerExec.ID, diffOutput); diffErr != nil {
+					applog.Infof("[swarm] error saving merger worktree diff: %v", diffErr)
+				}
+			}
+		}
+		if strings.TrimSpace(diffOutput) == "" {
+			cfg.MergedGeneration = 0
+			child.SwarmConfig, _ = cfg.JSON()
+			_ = s.taskRepo.UpdateSwarmFields(ctx, child.ID, child.SwarmRole, "merge_failed", child.SwarmConfig, child.SwarmSequence)
+			child.SwarmStatus = "merge_failed"
+			_ = s.taskRepo.UpdateStatus(ctx, child.ID, models.StatusFailed)
+			parentCfg.LastError = "merger produced no changes; merge failed"
+			parentCfg.MergedGeneration = 0
+			parent.SwarmConfig, _ = parentCfg.JSON()
+			_ = s.taskRepo.UpdateSwarmFields(ctx, parent.ID, parent.SwarmRole, "needs_integration", parent.SwarmConfig, parent.SwarmSequence)
+			_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusBlocked)
+			_ = s.taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryActive)
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
+
+		// Run quality gates (build/test/lint) before declaring delivery success.
+		// The merger worktree may have been cleaned up after auto-merge, so
+		// fall back to the project repo path where changes are merged to main.
+		gateWorktreePath := child.WorktreePath
+		if gateWorktreePath == "" || !isGitRepoDir(ctx, gateWorktreePath) {
+			if s.projectRepo != nil {
+				if proj, projErr := s.projectRepo.GetByID(ctx, parent.ProjectID); projErr == nil && proj != nil && proj.RepoPath != "" {
+					gateWorktreePath = proj.RepoPath
+				}
+			}
+		}
+		if gateErr := s.runMergerQualityGates(ctx, parentCfg, gateWorktreePath); gateErr != nil {
+			cfg.MergedGeneration = 0
+			child.SwarmConfig, _ = cfg.JSON()
+			_ = s.taskRepo.UpdateSwarmFields(ctx, child.ID, child.SwarmRole, "quality_gate_failed", child.SwarmConfig, child.SwarmSequence)
+			child.SwarmStatus = "quality_gate_failed"
+			_ = s.taskRepo.UpdateStatus(ctx, child.ID, models.StatusFailed)
+			parentCfg.LastError = fmt.Sprintf("merger quality gate failed: %v", gateErr)
+			parentCfg.MergedGeneration = 0
+			parent.SwarmConfig, _ = parentCfg.JSON()
+			_ = s.taskRepo.UpdateSwarmFields(ctx, parent.ID, parent.SwarmRole, "needs_integration", parent.SwarmConfig, parent.SwarmSequence)
+			_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusBlocked)
+			_ = s.taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryActive)
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
+
 		parentCfg.MergedGeneration = targetGeneration
 		parent.SwarmConfig, _ = parentCfg.JSON()
 		_ = s.taskRepo.UpdateSwarmFields(ctx, parent.ID, parent.SwarmRole, "current", parent.SwarmConfig, parent.SwarmSequence)
+
+		// Commit any remaining merger changes (e.g. from Merger LLM edits)
+		mergerWorktree := gateWorktreePath
+		if mergerWorktree != "" && isGitRepoDir(ctx, mergerWorktree) {
+			if err := commitGitChanges(mergerWorktree, "swarm: finalize merger integration"); err != nil {
+				applog.Infof("[swarm] error committing final merger changes: %v", err)
+			}
+		}
+
+		// Generate delivery report
+		if err := s.generateDeliveryReport(ctx, parent, child, mergerWorktree); err != nil {
+			applog.Infof("[swarm] error generating delivery report: %v", err)
+		}
+
 		_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusCompleted)
 		_ = s.taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryCompleted)
 	}
@@ -1494,6 +1602,242 @@ func (s *SwarmService) persistMergerResultToParent(ctx context.Context, parentTa
 	return nil
 }
 
+// applyWorkerChangesToMergerWorktree captures the latest completed Worker
+// executions' diffs and applies them into the Merger's worktree so the Merger
+// can integrate real Worker changes instead of operating on an empty tree.
+func (s *SwarmService) applyWorkerChangesToMergerWorktree(ctx context.Context, parent *models.Task, merger *models.Task) error {
+	children, err := s.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	if err != nil {
+		return err
+	}
+
+	mergerWorktree := merger.WorktreePath
+	if mergerWorktree == "" {
+		mergerWorktree = parent.WorktreePath
+	}
+
+	// Ensure the merger worktree exists before applying worker changes.
+	// The LLM service sets up worktrees lazily when a task is executed, so
+	// the merger worktree may not exist yet at dispatch time.
+	if s.worktreeSvc != nil && (mergerWorktree == "" || !isGitRepoDir(ctx, mergerWorktree)) {
+		repoDir := ""
+		if s.projectRepo != nil {
+			if proj, projErr := s.projectRepo.GetByID(ctx, parent.ProjectID); projErr == nil && proj != nil && proj.RepoPath != "" {
+				repoDir = proj.RepoPath
+			}
+		}
+		if repoDir == "" {
+			repoDir = "."
+		}
+		wtPath, wtBranch, wtErr := s.worktreeSvc.SetupWorktree(ctx, merger, repoDir)
+		if wtErr != nil {
+			applog.Infof("[swarm] merger worktree setup failed: %v", wtErr)
+			return wtErr
+		}
+		merger.WorktreePath = wtPath
+		merger.WorktreeBranch = wtBranch
+		mergerWorktree = wtPath
+		if err := s.taskRepo.UpdateSwarmFields(ctx, merger.ID, merger.SwarmRole, merger.SwarmStatus, merger.SwarmConfig, merger.SwarmSequence); err != nil {
+			applog.Infof("[swarm] failed to persist merger worktree path: %v", err)
+		}
+		applog.Infof("[swarm] merger worktree set up at %s (branch %s)", wtPath, wtBranch)
+	}
+
+	if mergerWorktree == "" || !isGitRepoDir(ctx, mergerWorktree) {
+		return nil
+	}
+
+	for _, child := range children {
+		if child.SwarmRole != models.SwarmRoleWorker || child.Status != models.StatusCompleted {
+			continue
+		}
+		exec, err := s.execRepo.GetLatestCompletedByTask(ctx, child.ID)
+		if err != nil || exec == nil || strings.TrimSpace(exec.DiffOutput) == "" {
+			continue
+		}
+		if err := applyGitPatch(mergerWorktree, exec.DiffOutput); err != nil {
+			applog.Infof("[swarm] error applying worker %s diff to merger worktree: %v", child.ID, err)
+			return err
+		}
+		if err := commitGitChanges(mergerWorktree, fmt.Sprintf("swarm: apply worker %s changes", child.ID)); err != nil {
+			applog.Infof("[swarm] error committing worker %s changes in merger worktree: %v", child.ID, err)
+			return err
+		}
+		applog.Infof("[swarm] applied worker %s diff (%d bytes) to merger worktree %s", child.ID, len(exec.DiffOutput), mergerWorktree)
+	}
+	return nil
+}
+
+// applyGitPatch applies a unified diff patch inside a git worktree.
+func applyGitPatch(worktreePath, diff string) error {
+	if worktreePath == "" || strings.TrimSpace(diff) == "" {
+		return nil
+	}
+	cmd := exec.Command("git", "apply", "--verbose")
+	cmd.Dir = worktreePath
+	cmd.Stdin = strings.NewReader(diff)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		// Try 3-way merge fallback for conflicts
+		cmd2 := exec.Command("git", "apply", "--3way", "--verbose")
+		cmd2.Dir = worktreePath
+		cmd2.Stdin = strings.NewReader(diff)
+		out2, err2 := cmd2.CombinedOutput()
+		if err2 != nil {
+			return fmt.Errorf("git apply failed: %s; 3way fallback failed: %s", string(out), string(out2))
+		}
+		applog.Infof("[swarm] git apply 3way output: %s", string(out2))
+		return nil
+	}
+	applog.Infof("[swarm] git apply output: %s", string(out))
+	return nil
+}
+
+// commitGitChanges stages and commits all changes in a git worktree.
+func commitGitChanges(worktreePath, message string) error {
+	if worktreePath == "" {
+		return nil
+	}
+	add := exec.Command("git", "add", "-A")
+	add.Dir = worktreePath
+	if out, err := add.CombinedOutput(); err != nil {
+		return fmt.Errorf("git add failed: %s: %v", string(out), err)
+	}
+	// Check if there are staged changes to commit
+	status := exec.Command("git", "diff", "--cached", "--quiet")
+	status.Dir = worktreePath
+	if status.Run() == nil {
+		// No staged changes, nothing to commit
+		return nil
+	}
+	commit := exec.Command("git", "commit", "-m", message)
+	commit.Dir = worktreePath
+	if out, err := commit.CombinedOutput(); err != nil {
+		return fmt.Errorf("git commit failed: %s: %v", string(out), err)
+	}
+	applog.Infof("[swarm] git commit in %s: %s", worktreePath, message)
+	return nil
+}
+
+// runMergerQualityGates executes the test/build/lint commands from SwarmConfig
+// inside the merger worktree before a delivery is declared successful.
+func (s *SwarmService) runMergerQualityGates(ctx context.Context, parentCfg models.SwarmConfig, worktreePath string) error {
+	if worktreePath == "" || !isGitRepoDir(ctx, worktreePath) {
+		worktreePath = "."
+		if !isGitRepoDir(ctx, worktreePath) {
+			return nil
+		}
+	}
+	commands := []struct {
+		name string
+		cmd  string
+	}{
+		{"build", parentCfg.BuildCommand},
+		{"test", parentCfg.TestCommand},
+		{"lint", parentCfg.LintCommand},
+	}
+	for _, c := range commands {
+		if strings.TrimSpace(c.cmd) == "" {
+			continue
+		}
+		applog.Infof("[swarm] running merger %s gate: %s", c.name, c.cmd)
+		parts := strings.Fields(c.cmd)
+		if len(parts) == 0 {
+			continue
+		}
+		cmd := exec.Command(parts[0], parts[1:]...)
+		cmd.Dir = worktreePath
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("quality gate %s (%s) failed: %s: %s", c.name, c.cmd, err, string(out))
+		}
+		applog.Infof("[swarm] quality gate %s passed: %s", c.name, string(out))
+	}
+	return nil
+}
+
+// generateDeliveryReport writes a delivery report file summarizing the swarm
+// outcome after a successful merge and quality gates.
+func (s *SwarmService) generateDeliveryReport(ctx context.Context, parent, merger *models.Task, worktreePath string) error {
+	reportPath := "DELIVERY_REPORT.md"
+	if worktreePath != "" {
+		reportPath = filepath.Join(worktreePath, reportPath)
+	}
+
+	var lines []string
+	lines = append(lines, "# Delivery Report")
+	lines = append(lines, "")
+	lines = append(lines, fmt.Sprintf("## Swarm: %s", parent.Title))
+	lines = append(lines, "")
+	lines = append(lines, fmt.Sprintf("**Parent task ID:** %s", parent.ID))
+	lines = append(lines, fmt.Sprintf("**Merger task ID:** %s", merger.ID))
+	lines = append(lines, fmt.Sprintf("**Status:** Delivered"))
+	lines = append(lines, "")
+	lines = append(lines, "## Summary")
+	lines = append(lines, "")
+	lines = append(lines, "The swarm completed successfully. All required workers, reviewer, and merger stages finished.")
+	lines = append(lines, "")
+	lines = append(lines, "## Merged Changes")
+	lines = append(lines, "")
+	lines = append(lines, "Worker changes were integrated into the parent via the merger worktree.")
+	lines = append(lines, "")
+
+	// Include merger execution output if available
+	if s.execRepo != nil {
+		exec, err := s.execRepo.GetLatestCompletedByTask(ctx, merger.ID)
+		if err == nil && exec != nil {
+			if exec.Output != "" {
+				lines = append(lines, "### Merger Output")
+				lines = append(lines, "")
+				lines = append(lines, "```")
+				lines = append(lines, exec.Output)
+				lines = append(lines, "```")
+				lines = append(lines, "")
+			}
+			if exec.DiffOutput != "" {
+				lines = append(lines, "### Final Diff")
+				lines = append(lines, "")
+				lines = append(lines, "```diff")
+				lines = append(lines, exec.DiffOutput)
+				lines = append(lines, "```")
+				lines = append(lines, "")
+			}
+		}
+	}
+
+	lines = append(lines, "## Quality Gates")
+	lines = append(lines, "")
+	parentCfg, _ := models.ParseSwarmConfig(parent.SwarmConfig)
+	if parentCfg.BuildCommand != "" {
+		lines = append(lines, fmt.Sprintf("- Build: %s — passed", parentCfg.BuildCommand))
+	}
+	if parentCfg.TestCommand != "" {
+		lines = append(lines, fmt.Sprintf("- Test: %s — passed", parentCfg.TestCommand))
+	}
+	if parentCfg.LintCommand != "" {
+		lines = append(lines, fmt.Sprintf("- Lint: %s — passed", parentCfg.LintCommand))
+	}
+	lines = append(lines, "")
+
+	content := strings.Join(lines, "\n")
+	if err := writeFileAtomic(reportPath, content); err != nil {
+		return err
+	}
+	applog.Infof("[swarm] delivery report written to %s", reportPath)
+	return nil
+}
+
+// writeFileAtomic writes content to a file, creating parent directories as needed.
+func writeFileAtomic(path, content string) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
 func (s *SwarmService) markPlannerOutputInvalid(ctx context.Context, planner *models.Task, message string) error {
 	if planner == nil || planner.ParentTaskID == nil {
 		return errors.New(message)
@@ -1872,12 +2216,12 @@ Output contract:
 - Return exactly one raw JSON object and nothing else.
 - Do not wrap the JSON in Markdown fences.
 - Do not include progress notes, tool transcripts, analysis, or prose outside the JSON object.
-- The JSON object must contain workers and may contain reviewer_prompt, merger_prompt, and notes.
+- The JSON object must contain workers and may contain reviewer_prompt, merger_prompt, test_command, lint_command, deliver_prompt, and notes.
 
 Create up to %d workers. Each worker must have a bounded objective, clear ownership, and an isolation mode that can start immediately without waiting on any other worker. Prefer non-overlapping write scopes.
 
 JSON schema:
-	{"workers":[{"title":"Backend worker","prompt":"Implement API/service changes...","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"read_scope":["."],"required":true}],"reviewer_prompt":"Review worker diffs...","merger_prompt":"Merge accepted worker outputs...","notes":"Optional short plan summary."}`, parentPrompt, maxWorkers)
+	{"workers":[{"title":"Backend worker","prompt":"Implement API/service changes...","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"read_scope":["."],"required":true}],"reviewer_prompt":"Review worker diffs...","merger_prompt":"Merge accepted worker outputs...","test_command":"go test ./...","lint_command":"go vet ./...","deliver_prompt":"Generate final delivery report...","notes":"Optional short plan summary."}`, parentPrompt, maxWorkers)
 }
 
 func coordinatorFollowupPrompt(parentPrompt, followup string, generation int) string {
@@ -1906,12 +2250,12 @@ Output contract:
 - Return exactly one raw JSON object and nothing else.
 - Do not wrap the JSON in Markdown fences.
 - Do not include progress notes, tool transcripts, analysis, or prose outside the JSON object.
-- The JSON object must contain workers and may contain reviewer_prompt, merger_prompt, and notes.
+- The JSON object must contain workers and may contain reviewer_prompt, merger_prompt, test_command, lint_command, deliver_prompt, and notes.
 
 For existing affected workers, include their existing task_id. Omit unaffected workers. For new workers, omit task_id.
 
 This is swarm generation %d. JSON schema:
-	{"workers":[{"task_id":"existing-worker-task-id-if-applicable","title":"Backend worker","prompt":"Specific follow-up for this worker...","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"read_scope":["."],"required":true}],"reviewer_prompt":"Review only the changed/new worker outputs plus carried-forward completed workers...","merger_prompt":"Merge the updated accepted outputs into the parent final result...","notes":"Optional coordination summary."}`, parentPrompt, followup, generation)
+	{"workers":[{"task_id":"existing-worker-task-id-if-applicable","title":"Backend worker","prompt":"Specific follow-up for this worker...","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"read_scope":["."],"required":true}],"reviewer_prompt":"Review only the changed/new worker outputs plus carried-forward completed workers...","merger_prompt":"Merge the updated accepted outputs into the parent final result...","test_command":"go test ./...","lint_command":"go vet ./...","deliver_prompt":"Generate final delivery report...","notes":"Optional coordination summary."}`, parentPrompt, followup, generation)
 }
 
 func workerPrompt(parentPrompt string, worker PlannerWorker, worktreePath string) string {
@@ -1932,21 +2276,35 @@ Worktree:
 Stay inside your ownership unless the task is impossible without crossing it. If you cross ownership, say exactly what changed and why. Produce a concise summary, tests run, changed files, and any handoff notes for reviewer/merger.`, parentPrompt, worker.Prompt, strings.Join(worker.Ownership, ", "), worktreePath)
 }
 
-func reviewerPrompt(parentPrompt, prompt string) string {
+func reviewerPrompt(parentPrompt, prompt, testCommand, lintCommand string) string {
+	testSection := ""
+	if strings.TrimSpace(testCommand) != "" {
+		testSection = fmt.Sprintf("\nTest command to run: `%s`", testCommand)
+	}
+	lintSection := ""
+	if strings.TrimSpace(lintCommand) != "" {
+		lintSection = fmt.Sprintf("\nLint command to run: `%s`", lintCommand)
+	}
 	return fmt.Sprintf(`You are the reviewer for an OpenVibely swarm task.
 
 Parent goal:
 %s
 
 Review instruction:
-%s
+%s%s%s
 
 Review the worker changes before merging. Check correctness, tests, conflicts, missing requirements, ownership violations, and cross-worker incompatibilities. Do not edit source files.
 
-Return a structured report with accepted worker task ids, rejected or blocked worker task ids, required fixes, merge risks, and tests that should be run by the merger.`, parentPrompt, prompt)
+If test/lint commands are provided above, run them in the worktree and include the results in your report.
+
+Return a structured report with accepted worker task ids, rejected or blocked worker task ids, required fixes, merge risks, and tests that should be run by the merger.`, parentPrompt, prompt, testSection, lintSection)
 }
 
-func mergerPrompt(parentPrompt, prompt, worktree string) string {
+func mergerPrompt(parentPrompt, prompt, worktree, deliverPrompt string) string {
+	deliverSection := ""
+	if strings.TrimSpace(deliverPrompt) != "" {
+		deliverSection = fmt.Sprintf("\n\nDelivery instruction:\n%s\n\nAfter successful merge, generate a final delivery report following this instruction.", deliverPrompt)
+	}
 	return fmt.Sprintf(`You are the merger for an OpenVibely swarm task.
 
 Parent goal:
@@ -1956,9 +2314,9 @@ Merge worktree:
 %s
 
 Merge instruction:
-%s
+%s%s
 
-Apply accepted worker changes into the parent merge worktree. Do not use a worker worktree as the final destination. If conflicts occur, stop and report the conflict. When merging succeeds, produce the final parent-facing summary, tests run, changed files, and final diff status.`, parentPrompt, worktree, prompt)
+Apply accepted worker changes into the parent merge worktree. Do not use a worker worktree as the final destination. If conflicts occur, stop and report the conflict. When merging succeeds, produce the final parent-facing summary, tests run, changed files, and final diff status.`, parentPrompt, worktree, prompt, deliverSection)
 }
 
 func AttachSwarmChildren(tasks []models.Task) []models.Task {

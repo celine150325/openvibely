@@ -294,7 +294,7 @@ func New(
 	}
 	var swarmSvc *service.SwarmService
 	if taskSvc != nil && taskRepo != nil {
-		swarmSvc = service.NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc)
+		swarmSvc = service.NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc, nil)
 		swarmSvc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 		taskSvc.SetSwarmService(swarmSvc)
 		if schedulerSvc != nil {
@@ -517,6 +517,9 @@ func (h *Handler) SetLifecycleRepo(repo persistence.LifecycleStore) {
 // SetWorktreeService sets the worktree service for git worktree management.
 func (h *Handler) SetWorktreeService(svc *service.WorktreeService) {
 	h.worktreeSvc = svc
+	if h.swarmSvc != nil {
+		h.swarmSvc.SetWorktreeService(svc)
+	}
 }
 
 // SetTaskPullRequestRepo sets the task pull request repo for task PR records.
@@ -968,9 +971,14 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/api/tasks/:id/swarm/start", h.StartSwarm)
 	e.POST("/api/tasks/:id/swarm/followup", h.SwarmFollowup)
 	e.POST("/api/tasks/:id/swarm/cancel", h.CancelSwarm)
-	e.POST("/api/tasks/:id/swarm/rerun-reviewer", h.RerunSwarmReviewer)
+e.POST("/api/tasks/:id/swarm/rerun-reviewer", h.RerunSwarmReviewer)
 	e.POST("/api/tasks/:id/swarm/rerun-merger", h.RerunSwarmMerger)
 	e.POST("/api/tasks/:id/swarm/rerun-integrator", h.RerunSwarmMerger)
+
+	// Factory API
+	e.POST("/api/factory/run", h.RunFactory)
+	e.GET("/api/factory/templates", h.ListFactoryTemplates)
+
 	e.PATCH("/tasks/:taskId/category", h.UpdateTaskCategory)
 	e.PATCH("/tasks/:taskId/status", h.UpdateTaskStatus)
 	e.PATCH("/tasks/:taskId/reorder", h.ReorderTask)

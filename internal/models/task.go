@@ -115,7 +115,7 @@ type SwarmConfig struct {
 	StopRevision                     int      `json:"stop_revision,omitempty"`
 	ReviewedGeneration               int      `json:"reviewed_generation,omitempty"`
 	MergedGeneration                 int      `json:"merged_generation,omitempty"`
-	IntegratedGeneration             int      `json:"integrated_generation,omitempty"`
+	IntegratedGeneration             int      `json:"integrated_generation,omitempty"` // Legacy
 	MergeStrategy                    string   `json:"merge_strategy,omitempty"`
 	WorkerKind                       string   `json:"worker_kind,omitempty"`
 	Ownership                        []string `json:"ownership,omitempty"`
@@ -136,6 +136,12 @@ type SwarmConfig struct {
 	IntegratorPrompt         string   `json:"integrator_prompt,omitempty"`
 	PlannerNotes             string   `json:"planner_notes,omitempty"`
 	LastError                string   `json:"last_error,omitempty"`
+	// Quality gates: test and lint commands to run in reviewer
+	TestCommand  string `json:"test_command,omitempty"`
+	LintCommand  string `json:"lint_command,omitempty"`
+	BuildCommand string `json:"build_command,omitempty"`
+	// Factory delivery: final report generation
+	DeliverPrompt string `json:"deliver_prompt,omitempty"`
 }
 
 func ParseSwarmConfig(raw string) (SwarmConfig, error) {

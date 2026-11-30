@@ -9,16 +9,7 @@ const docTemplate = `{
     "info": {
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
-        "termsOfService": "http://swagger.io/terms/",
-        "contact": {
-            "name": "API Support",
-            "url": "https://github.com/openvibely/openvibely",
-            "email": "support@openvibely.dev"
-        },
-        "license": {
-            "name": "MIT",
-            "url": "https://opensource.org/licenses/MIT"
-        },
+        "contact": {},
         "version": "{{.Version}}"
     },
     "host": "{{.Host}}",
@@ -1148,6 +1139,61 @@ const docTemplate = `{
                         "description": "Internal server error",
                         "schema": {
                             "$ref": "#/definitions/handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/factory/run": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "factory"
+                ],
+                "summary": "Run AI Software Factory from a single prompt",
+                "parameters": [
+                    {
+                        "description": "Factory run request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.FactoryRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.FactoryRunResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/factory/templates": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "factory"
+                ],
+                "summary": "List factory templates",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/handler.FactoryTemplate"
+                            }
                         }
                     }
                 }
@@ -2341,6 +2387,96 @@ const docTemplate = `{
                 "error": {
                     "type": "string",
                     "example": "error message"
+                }
+            }
+        },
+        "handler.FactoryRunRequest": {
+            "type": "object",
+            "required": [
+                "prompt"
+            ],
+            "properties": {
+                "goal": {
+                    "type": "string"
+                },
+                "language": {
+                    "description": "alias for template",
+                    "type": "string"
+                },
+                "max_workers": {
+                    "type": "integer"
+                },
+                "merger_enabled": {
+                    "type": "boolean"
+                },
+                "options": {
+                    "description": "Template-specific options",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "prompt": {
+                    "type": "string"
+                },
+                "reviewer_enabled": {
+                    "type": "boolean"
+                },
+                "template": {
+                    "description": "e.g., \"go\", \"python\", \"node\"",
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "worker_isolation": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.FactoryRunResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "swarm_id": {
+                    "type": "string"
+                },
+                "task_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.FactoryTemplate": {
+            "type": "object",
+            "properties": {
+                "maxWorkers": {
+                    "type": "integer"
+                },
+                "mergerEnabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "options": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "reviewerEnabled": {
+                    "type": "boolean"
+                },
+                "workerIsolation": {
+                    "type": "string"
                 }
             }
         },
@@ -4945,37 +5081,21 @@ const docTemplate = `{
                 }
             }
         }
-    },
-    "tags": [
-        {
-            "description": "Operations for managing projects",
-            "name": "projects"
-        },
-        {
-            "description": "AI chat operations with file upload support",
-            "name": "chat"
-        },
-        {
-            "description": "Execution analytics API endpoints",
-            "name": "analytics"
-        },
-        {
-            "description": "Worker capacity and utilization API endpoints",
-            "name": "capacity"
-        }
-    ]
+    }
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "1.0",
-	Host:             "localhost:3001",
-	BasePath:         "/",
-	Schemes:          []string{"http", "https"},
-	Title:            "OpenVibely API",
-	Description:      "REST API for OpenVibely - AI-powered task scheduling and management\nThis API provides endpoints for managing projects, tasks, and chat interactions with AI agents.",
+	Version:          "",
+	Host:             "",
+	BasePath:         "",
+	Schemes:          []string{},
+	Title:            "",
+	Description:      "",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
+	LeftDelim:        "{{",
+	RightDelim:       "}}",
 }
 
 func init() {

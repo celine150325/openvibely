@@ -22,7 +22,7 @@ func TestManualSwarmStartRejectsRevokedDiscordBeforeStateChanges(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(admitted, &parent))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
+	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker, nil)
 	require.NoError(t, env.DiscordAuth.DeleteForProject(owner, "default", entry.ID))
 	require.Error(t, svc.StartPlanner(owner, parent.ID), "owner caller cannot replace saved sender")
 	saved, err := env.Tasks.GetByID(ctx, parent.ID)
@@ -57,7 +57,7 @@ func TestSwarmReuseRejectsIndependentlyRevokedChild(t *testing.T) {
 			require.NoError(t, err)
 			worker := NewWorkerService(nil, 1, env.Projects)
 			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-			svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
+			svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker, nil)
 			guarded, err := svc.swarmChildRunContext(owner, &parent, &child)
 			require.NoError(t, err)
 			require.NoError(t, env.DiscordAuth.DeleteForProject(owner, "default", entry.ID))
@@ -149,7 +149,7 @@ func TestSwarmCompletionRejectsRevokedSourceOrSuccessor(t *testing.T) {
 				require.NoError(t, err)
 				worker := NewWorkerService(nil, 1, env.Projects)
 				worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-				svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
+				svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker, nil)
 				removed := sourceEntry
 				if strings.HasSuffix(revoked, "successor") {
 					removed = targetEntry
@@ -223,7 +223,7 @@ func TestActiveLaneSwarmStartIsAtomicAndRechecksSavedSender(t *testing.T) {
 		worker := NewWorkerService(nil, 1, env.Projects)
 		worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 		taskSvc := NewTaskService(env.Tasks, nil, worker)
-		svc := NewSwarmService(taskSvc, env.Tasks, env.Executions, worker)
+		svc := NewSwarmService(taskSvc, env.Tasks, env.Executions, worker, nil)
 		taskSvc.SetSwarmService(svc)
 		taskSvc.beforeActiveLaneLifecycleRoute = func() {
 			if revoked {
@@ -274,7 +274,7 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	require.NoError(t, err)
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
+	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker, nil)
 	reached := false
 	svc.taskRepo = &swarmBeforePlannerLookupStore{TaskStore: env.Tasks, before: func() {
 		reached = true
@@ -348,7 +348,7 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(admitted, &planner))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
+	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker, nil)
 	output := PlannerOutput{ReviewerPrompt: "Review", Workers: []PlannerWorker{
 		{Title: "Backend", Prompt: "Build backend", WorkerKind: "backend", Ownership: []string{"internal/a"}, Isolation: "worktree", Required: true},
 		{Title: "Frontend", Prompt: "Build frontend", WorkerKind: "frontend", Ownership: []string{"web"}, Isolation: "worktree", Required: true},
@@ -423,7 +423,7 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 func TestCommittedPlanWorkersAreRecoverableBeforeSubmission(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
-	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, nil)
+	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, nil, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recover plan", Prompt: "Build", MaxWorkers: 2})
 	require.NoError(t, err)
 	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)

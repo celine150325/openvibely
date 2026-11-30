@@ -2,9 +2,9 @@
 name: realtime_and_frontend_patterns
 type: project
 created: 2026-05-09
-updated: 2026-09-27
-source: update_memory
-source_id: 92cdae0607f5fd5e6f65f1528d70e410:5484e45af90ec8c2
+updated: 2026-10-01
+source: consolidation
+source_id: memory_consolidation_2026-10-01
 confidence: high
 title: Realtime and Frontend Patterns
 ---

@@ -202,7 +202,7 @@ func TestCalendarPlannerAdmissionRecovery(t *testing.T) {
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
-			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker)
+			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker, nil)
 			parent := &models.Task{ProjectID: "default", Title: "Planner recovery", Prompt: "plan", Category: models.CategoryScheduled, Status: models.StatusPending, SwarmRole: models.SwarmRoleParent}
 			require.NoError(t, tasks.Create(ctx, parent))
 			if existing {
@@ -260,7 +260,7 @@ func TestCalendarPlannerCancelledHandoff(t *testing.T) {
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
-			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker)
+			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker, nil)
 			parent := &models.Task{ProjectID: "default", Title: "Cancelled calendar swarm", Prompt: "plan", Category: models.CategoryScheduled, Status: models.StatusPending, SwarmRole: models.SwarmRoleParent}
 			require.NoError(t, tasks.Create(ctx, parent))
 			now := time.Now().UTC().Truncate(time.Second)
@@ -325,7 +325,7 @@ func TestCalendarDeletedScheduleCannotRecoverPlanner(t *testing.T) {
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
-			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker)
+			swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker, nil)
 			parent := &models.Task{ProjectID: "default", Title: "Deleted schedule", Prompt: "plan", Category: models.CategoryActive, Status: models.StatusPending, SwarmRole: models.SwarmRoleParent}
 			require.NoError(t, tasks.Create(ctx, parent))
 			now := time.Now().UTC().Truncate(time.Second)
@@ -380,7 +380,7 @@ func TestCalendarActiveRecoveryPreservesParentAdmission(t *testing.T) {
 	tasks := storeEnv.Stores.Tasks
 	schedules := storeEnv.Stores.Schedules
 	worker := newTestWorkerService(t)
-	swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker)
+	swarm := NewSwarmService(NewTaskService(tasks, nil, worker), tasks, storeEnv.Stores.Executions, worker, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Pending handoff", Prompt: "plan", Category: models.CategoryActive, Status: models.StatusPending, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, tasks.Create(ctx, parent))
 	now := time.Now().UTC().Truncate(time.Second)

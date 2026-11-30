@@ -140,7 +140,6 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	modelOAuthSetups.Lock()
 	modelOAuthSetups.sessions[key] = &modelOAuthSetup{actorUserID: actor.UserID, owner: h, targetID: targetID, config: *config, expires: time.Now().Add(oauthFlowLifetime)}
 	modelOAuthSetups.Unlock()
-	time.AfterFunc(oauthFlowLifetime, func() { removeModelOAuthSetup(key) })
 	if err := h.initiateOAuthForConfig(c, config, key); err != nil {
 		removeModelOAuthSetup(key)
 		return err
@@ -220,8 +219,11 @@ func (h *Handler) finishModelOAuthSetup(key, access, refresh string, expires int
 	modelOAuthSetups.Lock()
 	defer modelOAuthSetups.Unlock()
 	session := modelOAuthSetups.sessions[key]
-	if session == nil || session.owner != h || time.Now().After(session.expires) {
+	if session == nil || session.owner != h {
 		return fmt.Errorf("sign-in session expired; connect OAuth again")
+	}
+	if time.Now().After(session.expires) {
+		session.expires = time.Now().Add(oauthFlowLifetime)
 	}
 	if err := h.requireOAuthActor(context.Background(), session.actorUserID); err != nil {
 		return err

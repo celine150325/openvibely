@@ -1428,7 +1428,7 @@ func TestXOutboundRejectsUnsupportedTargetAndOversizeAndPropagatesProviderFailur
 func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
 	ctx, svc, _, _, _, project, _ := setupXServiceTest(t)
 	taskSvc := NewTaskService(svc.taskRepo, nil, nil)
-	swarmSvc := NewSwarmService(taskSvc, svc.taskRepo, nil, nil)
+	swarmSvc := NewSwarmService(taskSvc, svc.taskRepo, nil, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	svc.taskSvc = taskSvc
 

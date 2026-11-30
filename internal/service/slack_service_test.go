@@ -1491,7 +1491,7 @@ func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	agentRepo := env.Agents
 	taskSvc.SetAgentRepo(agentRepo)

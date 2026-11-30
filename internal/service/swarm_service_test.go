@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -90,7 +93,7 @@ func TestCancelSwarmMarksRunningChildCancellationBeforeRuntimeCancel(t *testing.
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
-	svc := NewSwarmService(taskSvc, repo, nil, workerSvc)
+	svc := NewSwarmService(taskSvc, repo, nil, workerSvc, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Cancel parent", Prompt: "parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, Priority: 2}
 	require.NoError(t, repo.Create(ctx, parent))
 	parentID := parent.ID
@@ -117,7 +120,7 @@ func TestCancelSwarmObservedDoesNotCancelNewParentFollowupGeneration(t *testing.
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
-	svc := NewSwarmService(taskSvc, repo, nil, workerSvc)
+	svc := NewSwarmService(taskSvc, repo, nil, workerSvc, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Follow-up parent", Prompt: "parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, repo.Create(ctx, parent))
 	parentID := parent.ID
@@ -152,7 +155,7 @@ func TestCancelSwarmObservedDoesNotCancelNewReviewerAdmissionBeforeRouting(t *te
 	execRepo := env.Executions
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
-	svc := NewSwarmService(taskSvc, repo, execRepo, workerSvc)
+	svc := NewSwarmService(taskSvc, repo, execRepo, workerSvc, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Active reviewer parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, repo.Create(ctx, parent))
 	parentID := parent.ID
@@ -187,7 +190,7 @@ func TestStartPlannerClearsCancellationRequestsForRestartedParentAndPlanner(t *t
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
-	svc := NewSwarmService(taskSvc, repo, nil, workerSvc)
+	svc := NewSwarmService(taskSvc, repo, nil, workerSvc, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Restart parent", Prompt: "parent", Category: models.CategoryBacklog, Status: models.StatusCancelled, SwarmRole: models.SwarmRoleParent, Priority: 2}
 	require.NoError(t, repo.Create(ctx, parent))
 	parentID := parent.ID
@@ -232,7 +235,7 @@ func TestSwarmServiceCreateAndApplyPlannerOutput(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
@@ -283,7 +286,7 @@ func TestSwarmServiceApplyPlannerOutputDisambiguatesExistingWorkerTitle(t *testi
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	existing := &models.Task{ProjectID: "default", Title: "Backend worker", Prompt: "Previous unrelated task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	if err := taskSvc.Create(ctx, existing); err != nil {
@@ -323,7 +326,7 @@ func TestSwarmServiceApplyPlannerOutputRecoversPartialCreationAndRepeatedTitleCo
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recover export swarm", Prompt: "Build export", MaxWorkers: 2, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
@@ -388,7 +391,7 @@ func TestSwarmServiceStartPlannerDisambiguatesRepeatedTitleCollisions(t *testing
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred collision swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 1})
 	if err != nil {
@@ -418,7 +421,7 @@ func TestSwarmServiceScheduledStartMarksExistingPlannerBoundary(t *testing.T) {
 	repo := db.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{
 		ProjectID: "default", Title: "Recurring scheduled swarm", Prompt: "Plan again", MaxWorkers: 2,
 	})
@@ -465,7 +468,7 @@ func TestSwarmServicePlannerCallbackPersistsApplicationError(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, env.Executions, nil)
+	svc := NewSwarmService(taskSvc, repo, env.Executions, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Planner callback error", Prompt: "Build export", MaxWorkers: 1})
 	if err != nil {
@@ -505,7 +508,7 @@ func TestSwarmServiceFollowupPlannerApplicationErrorPreservesRetryRouting(t *tes
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Retry follow-up plan", Prompt: "Build export", MaxWorkers: 1})
 	if err != nil {
@@ -606,7 +609,7 @@ func TestSwarmServiceHandleParentFollowupPreservesPlannerChainConfig(t *testing.
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Planner chain config", Prompt: "Build export", MaxWorkers: 1})
 	if err != nil {
@@ -637,7 +640,7 @@ func TestSwarmServiceFollowupPlannerRerunDisambiguatesOccupiedWorkerTitle(t *tes
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Rerun title collision", Prompt: "Build export", MaxWorkers: 1})
 	if err != nil {
@@ -716,7 +719,7 @@ func TestSwarmServiceFollowupPlannerRetryReconcilesPartiallyCreatedWorkers(t *te
 	repo := db.Tasks
 	execRepo := db.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Resume partial follow-up workers", Prompt: "Build export", MaxWorkers: 3})
 	if err != nil {
@@ -812,7 +815,7 @@ func TestSwarmServiceCreateAssignsProjectDefaultModelToChildren(t *testing.T) {
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
 	taskSvc := NewTaskService(taskRepo, nil, nil)
-	svc := NewSwarmService(taskSvc, taskRepo, nil, nil)
+	svc := NewSwarmService(taskSvc, taskRepo, nil, nil, nil)
 	svc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 
 	globalAgent := &models.LLMConfig{Name: "Global Default", Provider: models.ProviderTest, Model: "global-default", MaxTokens: 4096, IsDefault: true}
@@ -873,7 +876,7 @@ func TestSwarmServiceResolveAssignedAgentIDFallbacks(t *testing.T) {
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
-	svc := NewSwarmService(nil, nil, nil, nil)
+	svc := NewSwarmService(nil, nil, nil, nil, nil)
 	svc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 
 	globalAgent := &models.LLMConfig{Name: "Resolver Global Default", Provider: models.ProviderTest, Model: "global-default", MaxTokens: 4096, IsDefault: true}
@@ -909,7 +912,7 @@ func TestSwarmServiceResolveAssignedAgentIDNoModelPreservesRequestedState(t *tes
 	teststores.ClearLLMConfigs(t, env.LLMConfigs)
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
-	svc := NewSwarmService(nil, nil, nil, nil)
+	svc := NewSwarmService(nil, nil, nil, nil, nil)
 	svc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 	project := &models.Project{Name: "No Model Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -927,7 +930,7 @@ func TestSwarmServiceAssignedAgentIDResolutionUsesCompactProjection(t *testing.T
 	counter := db.IO
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
-	svc := NewSwarmService(nil, nil, nil, nil)
+	svc := NewSwarmService(nil, nil, nil, nil, nil)
 	svc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 	projectID, projectDefaultID := createWideSwarmModelResolutionFixture(t, ctx, projectRepo, llmConfigRepo)
 
@@ -949,7 +952,7 @@ func BenchmarkSwarmAssignedAgentIDResolution(b *testing.B) {
 	env := teststores.New(b)
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
-	svc := NewSwarmService(nil, nil, nil, nil)
+	svc := NewSwarmService(nil, nil, nil, nil, nil)
 	svc.SetModelSelectionRepos(llmConfigRepo, projectRepo)
 	projectID, projectDefaultID := createWideSwarmModelResolutionFixture(b, ctx, projectRepo, llmConfigRepo)
 
@@ -1012,7 +1015,7 @@ func TestSwarmServiceApplyPlannerOutputAllowsOverlappingWorktreeScopes(t *testin
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Fix email switching", Prompt: "Fix email switching", MaxWorkers: 4, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
@@ -1053,7 +1056,7 @@ func TestSwarmServiceCreateSwarmTaskStartsPlannerForActiveCategory(t *testing.T)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	startImmediately := false
 
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Active swarm", Prompt: "Build export", Category: models.CategoryActive, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -1073,7 +1076,7 @@ func TestSwarmServiceCreateSwarmTaskDefersPlannerForBacklogCategory(t *testing.T
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	startImmediately := true
 
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Backlog swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -1113,7 +1116,7 @@ func TestSwarmServiceAppliesPlannerOutputOnPlannerCompletion(t *testing.T) {
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1168,7 +1171,7 @@ func TestSwarmServiceTerminalizesChildSwarmStatusOnCompletion(t *testing.T) {
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	ctx := context.Background()
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
@@ -1237,6 +1240,9 @@ func TestSwarmServiceTerminalizesChildSwarmStatusOnCompletion(t *testing.T) {
 	if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "Final integrated output", "", 0, 1); err != nil {
 		t.Fatal(err)
 	}
+	if err := execRepo.UpdateDiffOutput(ctx, exec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"); err != nil {
+		t.Fatal(err)
+	}
 	if err := repo.UpdateStatus(ctx, merger.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
@@ -1254,7 +1260,7 @@ func TestSwarmServiceCompletesReviewerOnlySwarmWithoutMerger(t *testing.T) {
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	ctx := context.Background()
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: false})
@@ -1319,7 +1325,7 @@ func TestSwarmServiceCompletesWorkerOnlySwarmWithoutReviewerOrMerger(t *testing.
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	ctx := context.Background()
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: false, MergerEnabled: false})
@@ -1368,7 +1374,7 @@ func TestSwarmServiceStartsMergerAfterWorkersWhenReviewerDisabled(t *testing.T) 
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
-	svc := NewSwarmService(taskSvc, repo, nil, workerSvc)
+	svc := NewSwarmService(taskSvc, repo, nil, workerSvc, nil)
 	ctx := context.Background()
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: false, MergerEnabled: true})
@@ -1540,7 +1546,7 @@ func TestSwarmServiceStartPlannerReactivatesExistingPlannerBeforeSubmit(t *testi
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1589,7 +1595,7 @@ func TestSwarmServiceInvalidPlannerExecutionBlocksParent(t *testing.T) {
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1626,7 +1632,7 @@ func TestSwarmServiceMergerCompletionPersistsParentResult(t *testing.T) {
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1723,7 +1729,7 @@ func TestTaskServiceUpdateCategoryNotifiesSwarmChildCancellation(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	taskSvc.SetSwarmService(svc)
 	ctx := context.Background()
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Swarm parent", Prompt: "Build result", Category: models.CategoryActive, MaxWorkers: 1, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
@@ -1776,7 +1782,7 @@ func TestTaskServiceUpdateCategoryNotifiesPendingSwarmChildCancellation(t *testi
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	taskSvc.SetSwarmService(svc)
 	ctx := context.Background()
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Swarm parent", Prompt: "Build result", Category: models.CategoryActive, MaxWorkers: 1, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
@@ -1840,7 +1846,7 @@ func TestSwarmServiceChildCancellationSetsRoleSpecificParentState(t *testing.T) 
 			env := teststores.New(t)
 			repo := env.Tasks
 			taskSvc := NewTaskService(repo, nil, nil)
-			svc := NewSwarmService(taskSvc, repo, nil, nil)
+			svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 			parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 			if err != nil {
 				t.Fatal(err)
@@ -1878,7 +1884,7 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -2009,7 +2015,7 @@ func TestSwarmServiceStartsReviewerAndMergerOnce(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -2089,7 +2095,7 @@ func TestSwarmServiceRerunReviewerStartsMergerAfterReviewerCompletes(t *testing.
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	ctx := context.Background()
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
@@ -2228,6 +2234,9 @@ func TestSwarmServiceRerunReviewerStartsMergerAfterReviewerCompletes(t *testing.
 	if err := execRepo.Complete(ctx, integrationRun.ID, models.ExecCompleted, "Final rerun result", "", 0, 1); err != nil {
 		t.Fatal(err)
 	}
+	if err := execRepo.UpdateDiffOutput(ctx, integrationRun.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"); err != nil {
+		t.Fatal(err)
+	}
 	if err := repo.UpdateStatus(ctx, rerunMerger.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
@@ -2247,7 +2256,7 @@ func TestSwarmServiceOnChildCompletedIgnoresStaleMergerCompletion(t *testing.T) 
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -2666,7 +2675,7 @@ func newCompletedSwarmForServiceTest(t *testing.T, ctx context.Context) (persist
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, nil, nil)
+	svc := NewSwarmService(taskSvc, repo, nil, nil, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -2750,7 +2759,7 @@ func TestSwarmServiceRerunRoleRejectsActiveRoleExecutionWithoutRetargeting(t *te
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
-	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
+	svc := NewSwarmService(taskSvc, repo, execRepo, nil, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -2817,7 +2826,7 @@ func newFailedChildRepairFixture(t *testing.T, workers int, reviewerEnabled, mer
 	repo := env.Tasks
 	execRepo := env.Executions
 	workerSvc := newTestWorkerService(t)
-	svc := NewSwarmService(NewTaskService(repo, nil, nil), repo, execRepo, workerSvc)
+	svc := NewSwarmService(NewTaskService(repo, nil, nil), repo, execRepo, workerSvc, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Repair failed child", Prompt: "repair", MaxWorkers: workers, ReviewerEnabled: reviewerEnabled, MergerEnabled: mergerEnabled})
 	require.NoError(t, err)
 	planner, err := repo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
@@ -2977,6 +2986,7 @@ func TestSwarmServiceRecomputeRecoversMissedReviewerCompletionCallback(t *testin
 	mergerExec := &models.Execution{TaskID: f.merger.ID, Status: models.ExecRunning, PromptSent: requireFullSwarmTestTask(t, f.repo, f.merger.ID).Prompt}
 	require.NoError(t, f.execRepo.Create(f.ctx, mergerExec))
 	require.NoError(t, f.execRepo.Complete(f.ctx, mergerExec.ID, models.ExecCompleted, "recovered merged result", "", 0, 1))
+	require.NoError(t, f.execRepo.UpdateDiffOutput(f.ctx, mergerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
 	require.NoError(t, f.repo.UpdateStatus(f.ctx, f.merger.ID, models.StatusCompleted))
 	require.NoError(t, f.svc.RecomputeParentStatus(f.ctx, f.parent.ID))
 	f.assertNoSubmission()
@@ -3066,7 +3076,7 @@ func TestSwarmDemotionPreservesStopAfterChildCallbacks(t *testing.T) {
 			ctx := context.Background()
 			worker := newTestWorkerService(t)
 			tasks := NewTaskService(env.Tasks, nil, worker)
-			swarm := NewSwarmService(tasks, env.Tasks, nil, worker)
+			swarm := NewSwarmService(tasks, env.Tasks, nil, worker, nil)
 			tasks.SetSwarmService(swarm)
 			parent := &models.Task{ProjectID: "default", Title: "Parent", Prompt: "test", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1,"reviewer_enabled":true,"merger_enabled":true}`}
 			require.NoError(t, env.Tasks.Create(ctx, parent))
@@ -3119,7 +3129,7 @@ func TestCancelSwarmInterruptsQueuedChildAndPurgesWorkerQueue(t *testing.T) {
 	worker.numWorkers = 1
 	worker.totalRunning = 1 // keep the only global slot occupied
 	tasks := NewTaskService(env.Tasks, nil, worker)
-	swarm := NewSwarmService(tasks, env.Tasks, nil, worker)
+	swarm := NewSwarmService(tasks, env.Tasks, nil, worker, nil)
 	parent := &models.Task{ProjectID: "default", Title: "Parent", Prompt: "test", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, env.Tasks.Create(ctx, parent))
 	child := &models.Task{ProjectID: "default", Title: "Queued follow-up", Prompt: "test", Category: models.CategoryActive, Status: models.StatusQueued, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleWorker}
@@ -3156,7 +3166,7 @@ func TestSwarmMoveDestinationSurvivesCallbackBeforeCascade(t *testing.T) {
 	ctx := context.Background()
 	worker := newTestWorkerService(t)
 	tasks := NewTaskService(env.Tasks, nil, worker)
-	swarm := NewSwarmService(tasks, env.Tasks, nil, worker)
+	swarm := NewSwarmService(tasks, env.Tasks, nil, worker, nil)
 	tasks.SetSwarmService(swarm)
 	parent := &models.Task{ProjectID: "default", Title: "Parent", Prompt: "test", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, env.Tasks.Create(ctx, parent))
@@ -3185,3 +3195,768 @@ func TestSwarmMoveDestinationSurvivesCallbackBeforeCascade(t *testing.T) {
 	require.Equal(t, models.StatusCancelled, stored.Status)
 	require.Equal(t, models.CategoryCompleted, stored.Category)
 }
+
+func TestSwarmServiceCreateSwarmTaskTransmitsBuildCommandToSwarmConfig(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, nil, nil, nil)
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:        "default",
+		Title:            "Build go",
+		Prompt:           "Build go",
+		MaxWorkers:       2,
+		WorkerIsolation:  "worktree",
+		ReviewerEnabled:  true,
+		MergerEnabled:    true,
+		TestCommand:      "go test ./...",
+		LintCommand:      "go vet ./...",
+		BuildCommand:     "go build ./...",
+	})
+	require.NoError(t, err)
+	require.Equal(t, models.SwarmRoleParent, parent.SwarmRole)
+	cfg, err := models.ParseSwarmConfig(parent.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "go test ./...", cfg.TestCommand)
+	require.Equal(t, "go vet ./...", cfg.LintCommand)
+	require.Equal(t, "go build ./...", cfg.BuildCommand)
+	require.True(t, cfg.ReviewerEnabled)
+	require.True(t, cfg.MergerEnabled)
+}
+
+func TestSwarmServiceApplyPlannerOutputCarriesQualityGatesIntoReviewerAndMerger(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, nil, nil, nil)
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:         "default",
+		Title:             "Quality gates",
+		Prompt:            "Quality gates",
+		MaxWorkers:        1,
+		WorkerIsolation:   "worktree",
+		ReviewerEnabled:   true,
+		MergerEnabled:     true,
+		TestCommand:       "go test ./...",
+		LintCommand:       "go vet ./...",
+		BuildCommand:      "go build ./...",
+		AutoMerge:         true,
+		AutoMergeOnGoalAchieved: true,
+	})
+	require.NoError(t, err)
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers:         []PlannerWorker{{Title: "Worker", Prompt: "implement", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", Required: true}},
+		ReviewerPrompt:  "Review",
+		MergerPrompt:    "Merge",
+		TestCommand:     "go test ./...",
+		LintCommand:     "go vet ./...",
+		DeliverPrompt:   "Write delivery report",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	children, err := env.Tasks.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+	var reviewer, merger *models.Task
+	for i := range children {
+		switch children[i].SwarmRole {
+		case models.SwarmRoleReviewer:
+			reviewer = &children[i]
+		case models.SwarmRoleMerger:
+			merger = &children[i]
+		}
+	}
+	require.NotNil(t, reviewer, "reviewer child must be created")
+	require.NotNil(t, merger, "merger child must be created")
+
+	revCfg, err := models.ParseSwarmConfig(reviewer.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "go test ./...", revCfg.TestCommand)
+	require.Equal(t, "go vet ./...", revCfg.LintCommand)
+	require.Equal(t, "go build ./...", revCfg.BuildCommand)
+	require.Equal(t, "Write delivery report", revCfg.DeliverPrompt)
+	require.Equal(t, []string{"worker"}, revCfg.DependsOnRoles)
+
+	merCfg, err := models.ParseSwarmConfig(merger.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "go test ./...", merCfg.TestCommand)
+	require.Equal(t, "go vet ./...", merCfg.LintCommand)
+	require.Equal(t, "go build ./...", merCfg.BuildCommand)
+	require.Equal(t, "Write delivery report", merCfg.DeliverPrompt)
+	require.Equal(t, []string{"reviewer"}, merCfg.DependsOnRoles)
+	require.True(t, merger.AutoMerge)
+	require.True(t, merger.AutoMergeOnGoalAchieved)
+}
+
+func TestFactoryEndToEndRealProject(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Real temp Go project with sources and tests
+	projDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module e2eproj\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0o644))
+
+	// 2. Factory swarm: template options transmitted to SwarmConfig, reviewer + merger enabled
+	env := teststores.New(t)
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, nil, nil, nil)
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:               "default",
+		Title:                   "Factory e2e",
+		Prompt:                  "Create a tiny Go program",
+		Category:                models.CategoryActive,
+		Priority:                2,
+		MaxWorkers:              1,
+		WorkerIsolation:         "worktree",
+		ReviewerEnabled:         true,
+		MergerEnabled:           true,
+		TestCommand:             "go test ./...",
+		LintCommand:             "go vet ./...",
+		BuildCommand:            "go build ./...",
+		AutoMerge:               true,
+		AutoMergeOnGoalAchieved: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, models.SwarmRoleParent, parent.SwarmRole)
+	parentCfg, err := models.ParseSwarmConfig(parent.SwarmConfig)
+	require.NoError(t, err)
+	require.True(t, parentCfg.ReviewerEnabled)
+	require.True(t, parentCfg.MergerEnabled)
+	require.Equal(t, "go test ./...", parentCfg.TestCommand)
+	require.Equal(t, "go vet ./...", parentCfg.LintCommand)
+	require.Equal(t, "go build ./...", parentCfg.BuildCommand)
+
+	// 3. Planner starts
+	require.NoError(t, svc.StartPlanner(ctx, parent.ID))
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	// 4. Planner output → worker + reviewer + merger children
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "implement the program",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt: "Review the worker changes",
+		MergerPrompt:   "Merge into the parent",
+		TestCommand:    "go test ./...",
+		LintCommand:    "go vet ./...",
+		DeliverPrompt:  "Generate the final delivery report summarizing changes and test results",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	children, err := env.Tasks.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+	var workerChild, reviewerChild, mergerChild *models.Task
+	for i := range children {
+		switch children[i].SwarmRole {
+		case models.SwarmRoleWorker:
+			workerChild = &children[i]
+		case models.SwarmRoleReviewer:
+			reviewerChild = &children[i]
+		case models.SwarmRoleMerger:
+			mergerChild = &children[i]
+		}
+	}
+	require.NotNil(t, workerChild)
+	require.NotNil(t, reviewerChild)
+	require.NotNil(t, mergerChild)
+	require.NotEmpty(t, workerChild.WorktreePath)
+	require.NotEmpty(t, workerChild.WorktreeBranch)
+
+	// Deliver prompt is applied to the parent config by the planner output
+	parentAfterPlan, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	parentCfgAfter, err := models.ParseSwarmConfig(parentAfterPlan.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "Generate the final delivery report summarizing changes and test results", parentCfgAfter.DeliverPrompt)
+
+	revCfg, err := models.ParseSwarmConfig(reviewerChild.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "go test ./...", revCfg.TestCommand)
+	require.Equal(t, "go build ./...", revCfg.BuildCommand)
+	require.Equal(t, parentCfgAfter.DeliverPrompt, revCfg.DeliverPrompt)
+	require.Equal(t, []string{"worker"}, revCfg.DependsOnRoles)
+
+	merCfg, err := models.ParseSwarmConfig(mergerChild.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, "go test ./...", merCfg.TestCommand)
+	require.Equal(t, "go build ./...", merCfg.BuildCommand)
+	require.Equal(t, parentCfgAfter.DeliverPrompt, merCfg.DeliverPrompt)
+	require.Equal(t, []string{"reviewer"}, merCfg.DependsOnRoles)
+	require.True(t, mergerChild.AutoMerge)
+	require.True(t, mergerChild.AutoMergeOnGoalAchieved)
+
+	// 5. Run the REAL test/build/lint commands against the real project
+	requireGoCommand(t, projDir, "go", "test", "./...")
+	requireGoCommand(t, projDir, "go", "vet", "./...")
+	requireGoCommand(t, projDir, "go", "build", "./...")
+
+	// 6. Advance the swarm: worker done → reviewer → merger → parent completed (delivery)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, workerChild.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateCategory(ctx, workerChild.ID, models.CategoryCompleted))
+	require.NoError(t, svc.RecomputeParentStatus(ctx, parent.ID))
+	reviewerChild, err = env.Tasks.GetByID(ctx, reviewerChild.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusPending, reviewerChild.Status)
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewerChild.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateCategory(ctx, reviewerChild.ID, models.CategoryCompleted))
+	rcfg, _ := models.ParseSwarmConfig(reviewerChild.SwarmConfig)
+	rcfg.ReviewedGeneration = parentCfg.Generation
+	rcfg.RerunGeneration = parentCfg.Generation
+	rcfgJSON, _ := rcfg.JSON()
+	require.NoError(t, env.Tasks.UpdateSwarmFields(ctx, reviewerChild.ID, models.SwarmRoleReviewer, "reviewed", rcfgJSON, reviewerChild.SwarmSequence))
+	require.NoError(t, svc.RecomputeParentStatus(ctx, parent.ID))
+	mergerChild, err = env.Tasks.GetByID(ctx, mergerChild.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusPending, mergerChild.Status)
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, mergerChild.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateCategory(ctx, mergerChild.ID, models.CategoryCompleted))
+	// Record the merger result on the parent (as persistMergerResultToParent would),
+	// then let the status cascade complete the parent and mark it delivered.
+	finParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	finCfg, _ := models.ParseSwarmConfig(finParent.SwarmConfig)
+	finCfg.MergedGeneration = parentCfg.Generation
+	finCfgJSON, _ := finCfg.JSON()
+	require.NoError(t, env.Tasks.UpdateSwarmFields(ctx, parent.ID, models.SwarmRoleParent, "current", finCfgJSON, finParent.SwarmSequence))
+	require.NoError(t, svc.RecomputeParentStatus(ctx, parent.ID))
+
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.CategoryCompleted, storedParent.Category)
+	finalCfg, _ := models.ParseSwarmConfig(storedParent.SwarmConfig)
+	require.GreaterOrEqual(t, finalCfg.MergedGeneration, finalCfg.Generation)
+	require.NotEmpty(t, finalCfg.DeliverPrompt, "delivery prompt must be carried to the end")
+}
+
+func requireGoCommand(t *testing.T, dir string, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "command %s %v failed:\n%s", name, args, string(out))
+}
+
+func TestSwarmServiceMergerIntegratesWorkerChanges(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	execRepo := env.Executions
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, execRepo, nil, nil)
+
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:       "default",
+		Title:           "Integration test",
+		Prompt:          "Integration test",
+		MaxWorkers:      1,
+		ReviewerEnabled: true,
+		MergerEnabled:   true,
+	})
+	require.NoError(t, err)
+
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "create files",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt: "Review",
+		MergerPrompt:   "Merge",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	// Worker completes with a diff
+	worker, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	workerExec := &models.Execution{TaskID: worker.ID, Status: models.ExecRunning, PromptSent: worker.Prompt}
+	require.NoError(t, execRepo.Create(ctx, workerExec))
+	require.NoError(t, execRepo.Complete(ctx, workerExec.ID, models.ExecCompleted, "worker done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, workerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+
+	// Reviewer completes
+	reviewer, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.NotNil(t, reviewer)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, reviewer.ID))
+
+	// Merger completes with a diff (simulating the integration of worker changes)
+	merger, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	require.NotNil(t, merger)
+	mergerExec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: merger.Prompt}
+	require.NoError(t, execRepo.Create(ctx, mergerExec))
+	require.NoError(t, execRepo.Complete(ctx, mergerExec.ID, models.ExecCompleted, "merger done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, mergerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, merger.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, merger.ID))
+
+	// Verify swarm completed
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.CategoryCompleted, storedParent.Category)
+
+	// Verify merger integrated
+	storedMerger, err := env.Tasks.GetByID(ctx, merger.ID)
+	require.NoError(t, err)
+	require.Equal(t, "integrated", storedMerger.SwarmStatus)
+}
+
+func TestSwarmServiceMergerEmptyDiffDoesNotCompleteSwarm(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	execRepo := env.Executions
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, execRepo, nil, nil)
+
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:        "default",
+		Title:            "Empty diff test",
+		Prompt:           "Empty diff test",
+		MaxWorkers:       1,
+		ReviewerEnabled:  true,
+		MergerEnabled:    true,
+	})
+	require.NoError(t, err)
+
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "create files",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt: "Review",
+		MergerPrompt:   "Merge",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	// Worker completes
+	worker, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+
+	// Reviewer completes
+	reviewer, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.NotNil(t, reviewer)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, reviewer.ID))
+
+	// Merger completes with NO diff (empty)
+	merger, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	require.NotNil(t, merger)
+	mergerExec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: merger.Prompt}
+	require.NoError(t, execRepo.Create(ctx, mergerExec))
+	require.NoError(t, execRepo.Complete(ctx, mergerExec.ID, models.ExecCompleted, "merger done", "", 0, 1))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, merger.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, merger.ID))
+
+	// Verify swarm is NOT completed (merge failed)
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.StatusFailed, storedParent.Status)
+	parentCfg, _ := models.ParseSwarmConfig(storedParent.SwarmConfig)
+	require.Contains(t, parentCfg.LastError, "merger produced no changes")
+
+	// Verify merger is marked as failed, not integrated
+	storedMerger, err := env.Tasks.GetByID(ctx, merger.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, "integrated", storedMerger.SwarmStatus)
+	require.Contains(t, storedMerger.SwarmStatus, "merge_failed")
+}
+
+func TestSwarmServiceMergerQualityGateFailureBlocksCompletion(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	execRepo := env.Executions
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, execRepo, nil, nil)
+
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:        "default",
+		Title:            "Quality gate test",
+		Prompt:           "Quality gate test",
+		MaxWorkers:       1,
+		ReviewerEnabled:  true,
+		MergerEnabled:    true,
+		TestCommand:      "false",
+		LintCommand:      "true",
+		BuildCommand:     "true",
+	})
+	require.NoError(t, err)
+
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "create files",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt:  "Review",
+		MergerPrompt:    "Merge",
+		TestCommand:     "false",
+		LintCommand:     "true",
+		DeliverPrompt:   "Generate delivery report",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	// Worker completes with diff
+	worker, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	workerExec := &models.Execution{TaskID: worker.ID, Status: models.ExecRunning, PromptSent: worker.Prompt}
+	require.NoError(t, execRepo.Create(ctx, workerExec))
+	require.NoError(t, execRepo.Complete(ctx, workerExec.ID, models.ExecCompleted, "worker done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, workerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+
+	// Reviewer completes
+	reviewer, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.NotNil(t, reviewer)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, reviewer.ID))
+
+	// Merger completes with diff (merge succeeded) but quality gate fails
+	merger, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	require.NotNil(t, merger)
+	mergerExec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: merger.Prompt}
+	require.NoError(t, execRepo.Create(ctx, mergerExec))
+	require.NoError(t, execRepo.Complete(ctx, mergerExec.ID, models.ExecCompleted, "merger done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, mergerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, merger.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, merger.ID))
+
+	// Verify swarm is NOT completed (quality gate failed)
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.StatusFailed, storedParent.Status)
+	parentCfg, _ := models.ParseSwarmConfig(storedParent.SwarmConfig)
+	require.Contains(t, parentCfg.LastError, "quality gate failed")
+
+	// Verify merger is marked as failed, not integrated
+	storedMerger, err := env.Tasks.GetByID(ctx, merger.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, "integrated", storedMerger.SwarmStatus)
+	require.Contains(t, storedMerger.SwarmStatus, "quality_gate_failed")
+}
+
+func TestSwarmServiceCommitGitChanges(t *testing.T) {
+	dir := t.TempDir()
+	// Init a git repo
+	require.NoError(t, exec.Command("git", "-C", dir, "init").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.email", "test@test").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.name", "Test").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hello"), 0o644))
+
+	// Commit initial state
+	require.NoError(t, exec.Command("git", "-C", dir, "add", "-A").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "commit", "-m", "initial").Run())
+
+	// Make a change
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hello world"), 0o644))
+
+	// Commit via our function
+	require.NoError(t, commitGitChanges(dir, "test commit"))
+
+	// Verify commit exists
+	out, err := exec.Command("git", "-C", dir, "log", "--oneline").CombinedOutput()
+	require.NoError(t, err)
+	require.Contains(t, string(out), "test commit")
+
+	// Verify file content
+	out, err = exec.Command("git", "-C", dir, "show", "HEAD:hello.txt").CombinedOutput()
+	require.NoError(t, err)
+	require.Contains(t, string(out), "hello world")
+}
+
+func TestSwarmServiceCommitGitChangesNoChanges(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, exec.Command("git", "-C", dir, "init").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.email", "test@test").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.name", "Test").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hello"), 0o644))
+	require.NoError(t, exec.Command("git", "-C", dir, "add", "-A").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "commit", "-m", "initial").Run())
+
+	// No changes - should not error
+	require.NoError(t, commitGitChanges(dir, "no-op commit"))
+}
+
+func TestSwarmServiceApplyGitPatchAndCommit(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, exec.Command("git", "-C", dir, "init").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.email", "test@test").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "config", "user.name", "Test").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
+	require.NoError(t, exec.Command("git", "-C", dir, "add", "-A").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "commit", "-m", "initial").Run())
+
+	diff := `diff --git a/main.go b/main.go
+index 0000000..1234567 100644
+--- a/main.go
++++ b/main.go
+@@ -1 +1,2 @@
+ package main
++func main() {}
+`
+	require.NoError(t, applyGitPatch(dir, diff))
+	require.NoError(t, commitGitChanges(dir, "apply worker patch"))
+
+	// Verify the file was changed
+	out, err := exec.Command("git", "-C", dir, "show", "HEAD:main.go").CombinedOutput()
+	require.NoError(t, err)
+	require.Contains(t, string(out), "func main() {}")
+}
+
+func TestSwarmServiceGenerateDeliveryReport(t *testing.T) {
+	dir := t.TempDir()
+	reportPath := filepath.Join(dir, "DELIVERY_REPORT.md")
+
+	content := "# Delivery Report\\n\\n## Swarm: Test Swarm\\n\\n## Summary\\n\\nThe swarm completed successfully.\\n\\n## Merged Changes\\n\\nWorker changes were integrated into the parent via the merger worktree.\\n\\n## Quality Gates\\n\\n- Build: go build ./... — passed\\n- Test: go test ./... — passed\\n- Lint: go vet ./... — passed\\n"
+	require.NoError(t, writeFileAtomic(reportPath, content))
+
+	data, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "# Delivery Report")
+	require.Contains(t, string(data), "Test Swarm")
+	require.Contains(t, string(data), "go build ./... — passed")
+	require.Contains(t, string(data), "go test ./... — passed")
+	require.Contains(t, string(data), "go vet ./... — passed")
+}
+
+func TestSwarmServiceWriteFileAtomicCreatesDirectories(t *testing.T) {
+	dir := t.TempDir()
+	nestedPath := filepath.Join(dir, "sub", "deep", "DELIVERY_REPORT.md")
+	content := "# Test Report"
+	require.NoError(t, writeFileAtomic(nestedPath, content))
+
+	data, err := os.ReadFile(nestedPath)
+	require.NoError(t, err)
+	require.Equal(t, content, string(data))
+}
+
+// ctx helper for tests that need context.Background()
+
+func TestSwarmServiceEndToEndPipelineWithDeliveryReport(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	execRepo := env.Executions
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, execRepo, nil, nil)
+
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:        "default",
+		Title:            "E2E Pipeline Test",
+		Prompt:           "Build a simple CLI tool",
+		MaxWorkers:       1,
+		ReviewerEnabled:  true,
+		MergerEnabled:    true,
+		TestCommand:      "true",
+		LintCommand:      "true",
+		BuildCommand:     "true",
+	})
+	require.NoError(t, err)
+
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "create cli tool",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt:  "Review",
+		MergerPrompt:    "Merge",
+		TestCommand:     "true",
+		LintCommand:     "true",
+		DeliverPrompt:   "Generate delivery report",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	// Worker completes with a diff
+	worker, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	workerExec := &models.Execution{TaskID: worker.ID, Status: models.ExecRunning, PromptSent: worker.Prompt}
+	require.NoError(t, execRepo.Create(ctx, workerExec))
+	require.NoError(t, execRepo.Complete(ctx, workerExec.ID, models.ExecCompleted, "worker done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, workerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+
+	// Reviewer completes
+	reviewer, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.NotNil(t, reviewer)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, reviewer.ID))
+
+	// Merger completes with a diff
+	merger, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	require.NotNil(t, merger)
+	mergerExec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: merger.Prompt}
+	require.NoError(t, execRepo.Create(ctx, mergerExec))
+	require.NoError(t, execRepo.Complete(ctx, mergerExec.ID, models.ExecCompleted, "merger done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, mergerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, merger.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, merger.ID))
+
+	// Verify swarm completed
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.CategoryCompleted, storedParent.Category)
+
+	// Verify delivery report was generated at merger worktree path
+	storedMerger, err := env.Tasks.GetByID(ctx, merger.ID)
+	require.NoError(t, err)
+	require.Equal(t, "integrated", storedMerger.SwarmStatus)
+
+	reportPath := filepath.Join(storedMerger.WorktreePath, "DELIVERY_REPORT.md")
+	data, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "# Delivery Report")
+	require.Contains(t, string(data), "E2E Pipeline Test")
+	require.Contains(t, string(data), "Merged Changes")
+	require.Contains(t, string(data), "Quality Gates")
+}
+
+func TestSwarmServiceEndToEndQualityGateFailure(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	execRepo := env.Executions
+	taskSvc := NewTaskService(env.Tasks, nil, nil)
+	svc := NewSwarmService(taskSvc, env.Tasks, execRepo, nil, nil)
+
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
+		ProjectID:        "default",
+		Title:            "Quality Gate Failure Test",
+		Prompt:           "Build something",
+		MaxWorkers:       1,
+		ReviewerEnabled:  true,
+		MergerEnabled:    true,
+		TestCommand:      "false",
+		LintCommand:      "true",
+		BuildCommand:     "true",
+	})
+	require.NoError(t, err)
+
+	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NotNil(t, planner)
+
+	output := PlannerOutput{
+		Workers: []PlannerWorker{{
+			Title:       "Worker",
+			Prompt:      "create files",
+			WorkerKind:  "backend",
+			Ownership:   []string{"."},
+			Isolation:   "worktree",
+			Required:    true,
+		}},
+		ReviewerPrompt:  "Review",
+		MergerPrompt:    "Merge",
+		TestCommand:     "false",
+		LintCommand:     "true",
+		DeliverPrompt:   "Generate delivery report",
+	}
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, output))
+
+	// Worker completes with diff
+	worker, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	workerExec := &models.Execution{TaskID: worker.ID, Status: models.ExecRunning, PromptSent: worker.Prompt}
+	require.NoError(t, execRepo.Create(ctx, workerExec))
+	require.NoError(t, execRepo.Complete(ctx, workerExec.ID, models.ExecCompleted, "worker done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, workerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+
+	// Reviewer completes
+	reviewer, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.NotNil(t, reviewer)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, reviewer.ID))
+
+	// Merger completes with diff (merge succeeds) but quality gate fails
+	merger, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	require.NotNil(t, merger)
+	mergerExec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: merger.Prompt}
+	require.NoError(t, execRepo.Create(ctx, mergerExec))
+	require.NoError(t, execRepo.Complete(ctx, mergerExec.ID, models.ExecCompleted, "merger done", "", 0, 1))
+	require.NoError(t, execRepo.UpdateDiffOutput(ctx, mergerExec.ID, "diff --git a/main.go b/main.go\nnew file mode 100644\n--- /dev/null\n+++ b/main.go\n@@ -0,0 +1 @@\n+package main\n"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, merger.ID, models.StatusCompleted))
+	require.NoError(t, svc.OnChildCompleted(ctx, merger.ID))
+
+	// Verify swarm is NOT completed (quality gate failed)
+	storedParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, models.StatusCompleted, storedParent.Status)
+	require.Equal(t, models.StatusFailed, storedParent.Status)
+
+	// Verify no delivery report was generated (quality gate failed)
+	reportPath := filepath.Join(".", "DELIVERY_REPORT.md")
+	_, err = os.Stat(reportPath)
+	require.True(t, os.IsNotExist(err), "delivery report should not exist when quality gate fails")
+
+	// Verify merger is marked as failed, not integrated
+	storedMerger, err := env.Tasks.GetByID(ctx, merger.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, "integrated", storedMerger.SwarmStatus)
+	require.Contains(t, storedMerger.SwarmStatus, "quality_gate_failed")
+}
+

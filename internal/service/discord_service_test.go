@@ -231,7 +231,7 @@ func TestDiscordActionHandlersCoverAdvertisedRuntimeTools(t *testing.T) {
 	scheduleRepo := db.Schedules
 	attachmentRepo := db.Attachments
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, nil)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	taskSvc.SetAgentRepo(db.Agents)
 	svc.llmConfigRepo = llmConfigRepo

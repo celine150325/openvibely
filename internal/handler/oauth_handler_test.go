@@ -1879,6 +1879,77 @@ func TestHandler_OAuthManualComplete(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		require.Contains(t, rec.Body.String(), "expired")
 	})
+
+	t.Run("completes oauth flow when setup session expired but flow valid", func(t *testing.T) {
+		h, e, llmConfigRepo := setupTestHandler(t)
+
+		model := &models.LLMConfig{
+			Name:       "Expired Setup OpenAI",
+			Provider:   models.ProviderOpenAI,
+			AuthMethod: models.AuthMethodOAuth,
+			Model:      "gpt-4",
+		}
+		err := llmConfigRepo.Create(context.Background(), model)
+		require.NoError(t, err)
+
+		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, "POST", r.Method)
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token":  "expired-setup-access-token",
+				"refresh_token": "expired-setup-refresh-token",
+				"expires_in":    3600,
+			})
+		}))
+		defer tokenServer.Close()
+
+		setupKey := "expired-setup-key"
+		modelOAuthSetups.Lock()
+		modelOAuthSetups.sessions[setupKey] = &modelOAuthSetup{
+			actorUserID: "test-user",
+			owner:       h,
+			targetID:    model.ID,
+			config:      *model,
+			expires:     time.Now().Add(-time.Hour),
+		}
+		modelOAuthSetups.Unlock()
+		t.Cleanup(func() {
+			modelOAuthSetups.Lock()
+			delete(modelOAuthSetups.sessions, setupKey)
+			modelOAuthSetups.Unlock()
+		})
+
+		testState := "expired-setup-state"
+		oauthFlowsMu.Lock()
+		oauthFlows[testState] = &oauthPendingFlow{
+			SetupID:     setupKey,
+			ConfigID:    model.ID,
+			Verifier:    "expired-setup-verifier",
+			State:       testState,
+			RedirectURI: "http://localhost:1455/auth/callback",
+			CreatedAt:   time.Now(),
+			Provider:    models.ProviderOpenAI,
+			ClientID:    openAIOAuthClientID,
+			TokenURL:    tokenServer.URL,
+		}
+		oauthFlowsMu.Unlock()
+
+		body := `{"callback_url":"http://localhost:1455/auth/callback?code=expired-setup-code&state=` + testState + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/models/oauth/manual-complete", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), `"status":"connected"`)
+
+		modelOAuthSetups.Lock()
+		session := modelOAuthSetups.sessions[setupKey]
+		modelOAuthSetups.Unlock()
+		require.NotNil(t, session)
+		require.Equal(t, "expired-setup-access-token", session.config.OAuthAccessToken)
+		require.Equal(t, "expired-setup-refresh-token", session.config.OAuthRefreshToken)
+	})
 }
 
 func TestHandler_OAuthStatus(t *testing.T) {

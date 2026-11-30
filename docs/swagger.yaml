@@ -1,4 +1,3 @@
-basePath: /
 definitions:
   handler.ChatMessageAcceptedResponse:
     properties:
@@ -61,6 +60,66 @@ definitions:
     properties:
       error:
         example: error message
+        type: string
+    type: object
+  handler.FactoryRunRequest:
+    properties:
+      goal:
+        type: string
+      language:
+        description: alias for template
+        type: string
+      max_workers:
+        type: integer
+      merger_enabled:
+        type: boolean
+      options:
+        additionalProperties:
+          type: string
+        description: Template-specific options
+        type: object
+      project_id:
+        type: string
+      prompt:
+        type: string
+      reviewer_enabled:
+        type: boolean
+      template:
+        description: e.g., "go", "python", "node"
+        type: string
+      title:
+        type: string
+      worker_isolation:
+        type: string
+    required:
+    - prompt
+    type: object
+  handler.FactoryRunResponse:
+    properties:
+      message:
+        type: string
+      status:
+        type: string
+      swarm_id:
+        type: string
+      task_id:
+        type: string
+    type: object
+  handler.FactoryTemplate:
+    properties:
+      maxWorkers:
+        type: integer
+      mergerEnabled:
+        type: boolean
+      name:
+        type: string
+      options:
+        additionalProperties:
+          type: string
+        type: object
+      reviewerEnabled:
+        type: boolean
+      workerIsolation:
         type: string
     type: object
   handler.GlobalCapacityResponse:
@@ -1802,21 +1861,8 @@ definitions:
       topic:
         type: string
     type: object
-host: localhost:3001
 info:
-  contact:
-    email: support@openvibely.dev
-    name: API Support
-    url: https://github.com/openvibely/openvibely
-  description: |-
-    REST API for OpenVibely - AI-powered task scheduling and management
-    This API provides endpoints for managing projects, tasks, and chat interactions with AI agents.
-  license:
-    name: MIT
-    url: https://opensource.org/licenses/MIT
-  termsOfService: http://swagger.io/terms/
-  title: OpenVibely API
-  version: "1.0"
+  contact: {}
 paths:
   /api/alerts/pending-count:
     get:
@@ -2601,6 +2647,41 @@ paths:
       summary: Get the status and result of a chat message
       tags:
       - chat
+  /api/factory/run:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Factory run request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.FactoryRunRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.FactoryRunResponse'
+      summary: Run AI Software Factory from a single prompt
+      tags:
+      - factory
+  /api/factory/templates:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/handler.FactoryTemplate'
+            type: object
+      summary: List factory templates
+      tags:
+      - factory
   /api/lifecycle-executions/{id}/events:
     get:
       description: Returns prompt-safe trace events for one lifecycle hook invocation.
@@ -3331,16 +3412,4 @@ paths:
       summary: List custom task tags
       tags:
       - tasks
-schemes:
-- http
-- https
 swagger: "2.0"
-tags:
-- description: Operations for managing projects
-  name: projects
-- description: AI chat operations with file upload support
-  name: chat
-- description: Execution analytics API endpoints
-  name: analytics
-- description: Worker capacity and utilization API endpoints
-  name: capacity

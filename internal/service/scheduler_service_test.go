@@ -530,7 +530,7 @@ func TestSchedulerService_CheckDueTasks_SwarmPlannerPersistsContextBoundary(t *t
 	workerSvc.Start(ctx)
 	defer workerSvc.Stop()
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{
@@ -583,7 +583,7 @@ func TestSchedulerService_CheckDueTasks_StartsPlannerForSwarmParent(t *testing.T
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 
@@ -1792,7 +1792,7 @@ func TestSchedulerService_CheckActiveTasksStartsSwarmPlanner(t *testing.T) {
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 	svc.SetSwarmPlannerStarter(swarmSvc)

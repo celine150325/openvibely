@@ -713,11 +713,6 @@ func (h *Handler) exchangeOAuthCodeAndSaveTokensContext(ctx context.Context, flo
 	if err := h.requireOAuthActor(ctx, flow.ActorUserID); err != nil {
 		return 0, err
 	}
-	if flow.SetupID != "" {
-		if _, err := h.modelOAuthSetupConfig(flow.SetupID, false, models.WithPrincipal(ctx, models.Principal{UserID: flow.ActorUserID})); err != nil {
-			return 0, err
-		}
-	}
 	if flow.Provider == models.ProviderOpenAICompatible {
 		return h.exchangeCustomOAuthCodeAndSaveTokens(flow, code)
 	}

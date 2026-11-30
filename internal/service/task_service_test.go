@@ -85,7 +85,7 @@ func TestTaskService_UpdateCategoryStartsPlannerForBacklogSwarmParent(t *testing
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 	startImmediately := false
@@ -2655,7 +2655,7 @@ func TestTaskService_UpdateCategory_SwarmParentCancelsChildren(t *testing.T) {
 				ctx := context.Background()
 				worker := newTestWorkerService(t)
 				svc := NewTaskService(env.Tasks, nil, worker)
-				svc.SetSwarmService(NewSwarmService(svc, env.Tasks, nil, worker))
+				svc.SetSwarmService(NewSwarmService(svc, env.Tasks, nil, worker, nil))
 				goals := NewTaskGoalService(env.TaskGoals, env.Tasks, nil)
 				svc.SetTaskGoalService(goals)
 				parent := &models.Task{ProjectID: "default", Title: "Parent", Prompt: "test", Category: models.CategoryActive, Status: status, SwarmRole: models.SwarmRoleParent}
@@ -4189,7 +4189,7 @@ func TestTaskService_MoveTasksToActiveLaneRoutesSingleSwarmPlannerAndReturnsLane
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 	startImmediately := false
@@ -4206,7 +4206,7 @@ func TestTaskService_MoveTasksToActiveLaneFencesConcurrentSwarmParentTransition(
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 	startImmediately := false
@@ -4233,7 +4233,7 @@ func TestTaskService_ActivateAllBacklogStartsSwarmPlanner(t *testing.T) {
 	projectRepo := env.Projects
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 
@@ -4254,7 +4254,7 @@ func TestTaskService_ExecuteBacklogTasksStartsSwarmPlanner(t *testing.T) {
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 
@@ -4273,7 +4273,7 @@ func TestTaskService_ExecuteTasksByTagsStartsSwarmPlanner(t *testing.T) {
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 
@@ -4292,7 +4292,7 @@ func TestTaskService_UpdateStatusPendingStartsSwarmPlanner(t *testing.T) {
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := context.Background()
 

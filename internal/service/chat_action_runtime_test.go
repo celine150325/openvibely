@@ -2466,7 +2466,7 @@ func TestBuildChannelTaskActionHandlersCreateSwarmTaskUsesSharedSwarmService(t *
 	foreignProject := &models.Project{Name: "Foreign Channel Swarm Project"}
 	require.NoError(t, projectRepo.Create(ctx, foreignProject))
 	taskSvc := NewTaskService(taskRepo, nil, nil)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, nil)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	collector := newChannelActionSummaryCollector()
 	var callbackTaskIDs []string
@@ -2530,7 +2530,7 @@ func TestBuildChannelTaskActionHandlersCreateSwarmTaskPersistsMetadata(t *testin
 	require.NoError(t, agentRepo.Create(ctx, agentDef))
 	taskSvc := NewTaskService(taskRepo, nil, nil)
 	taskSvc.SetAgentRepo(agentRepo)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, nil)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 	reviewerEnabled := false
 	mergerEnabled := false

@@ -1,0 +1,12 @@
+{
+  "name": "OpenVibely",
+  "image": "mcr.microsoft.com/devcontainers/universal:latest",
+  "forwardPorts": [3001],
+  "portsAttributes": {
+    "3001": {
+      "label": "OpenVibely",
+      "onAutoForward": "notify"
+    }
+  },
+  "postStartCommand": "bash /workspaces/openvibely/.devcontainer/start-openvibely.sh"
+}

@@ -697,7 +697,7 @@ func newTestTelegramService(t *testing.T) (*TelegramService, persistence.Project
 	llmConfigRepo := env.LLMConfigs
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc)
+	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc, nil)
 	taskSvc.SetSwarmService(swarmSvc)
 
 	settingsRepo := env.Settings
